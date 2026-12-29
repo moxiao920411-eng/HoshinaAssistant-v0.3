@@ -7,8 +7,18 @@
 1. 開啟本儲存庫的 **Actions** 頁籤；iOS PR 更新時會自動觸發 **iOS CI**。
 2. 工作流程在 GitHub 的 macOS runner 安裝共用資源、產生 AppIcon、進行無簽章 Simulator 編譯，並啟動模擬器進行基本啟動畫面驗證。
 3. 開啟對應執行紀錄，下載 Artifacts 中的 `Hoshina-iOS-simulator-*`。內含編譯記錄、Xcode 結果、啟動畫面截圖與 simulator .app ZIP（成功時）。
-4. Simulator .app **不能安裝到實體 iPhone**，也不能在 Windows 原生執行；要在 iPhone 上測試需使用簽章 IPA/TestFlight。CI 不需 Apple Developer 帳號。
+4. Simulator .app **不能安裝到實體 iPhone**，也不能在 Windows 原生執行；請改用下方真機 IPA 或 TestFlight。CI 不需 Apple Developer 帳號。
 5. 合併到 main 後可在 Actions → iOS CI → Run workflow 主動重跑。
+
+### Windows + iPhone 真機安裝（個人測試）
+
+1. 在 **Actions → iOS CI** 打開成功的執行紀錄，找到 **Build unsigned iPhone IPA** 工作。
+2. 下載 Artifacts 的 `Hoshina-iOS-device-unsigned`，解壓取得 `HoshinaAssistant-unsigned.ipa`。這是 ARM64 iPhoneOS 真機包，而非 Simulator。
+3. 依照 [AltStore Classic Windows 官方教學](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows) 安裝 AltServer，使用 USB 連接 iPhone 並信任電腦，安裝 AltStore 至 iPhone。
+4. 將 IPA 傳到 iPhone 的「檔案」App；開啟 AltStore → My Apps → +，選擇 IPA，以自己的 Apple 帳號簽署、安裝。若系統要求，開啟「設定 → 隱私權與安全性 → 開發者模式」，並依畫面確認。
+5. 免費 Apple 帳號的個人簽章通常每 7 天需更新，可透過 AltStore 與 AltServer 重新整理。實際帳號及裝置限制以 Apple 和 AltStore 為準。
+
+此 IPA 未經 Apple 簽章，不可直接安裝、不可直接上傳 App Store；CI 僅確認真機架構和封裝，實際安裝及功能仍需在 iPhone 驗證。不要將 Apple 帳號密碼或憑證加入儲存庫。
 
 ### 簽章 IPA / TestFlight（選用）
 
