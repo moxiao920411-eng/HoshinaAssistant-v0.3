@@ -1,6 +1,10 @@
 # Hoshina Assistant
 
-Android AI voice assistant (Kotlin + Jetpack Compose) with a FastAPI + Ollama backend.
+Android AI voice assistant (Kotlin + Jetpack Compose) and iOS development preview (SwiftUI), sharing a FastAPI + Ollama backend.
+
+## iOS (v0.3 preview)
+
+Open [`ios/HoshinaAssistant.xcodeproj`](ios/HoshinaAssistant.xcodeproj) in Xcode on macOS. See the [iOS setup and validation guide](ios/README.md) for backend configuration, signing, and supported features.
 
 ## Architecture
 

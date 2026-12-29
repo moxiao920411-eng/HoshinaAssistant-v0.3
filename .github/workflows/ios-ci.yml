@@ -1,0 +1,173 @@
+name: iOS CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'app/src/main/assets/live2d/**'
+      - 'app/src/main/res/drawable-nodpi/app_icon.png'
+      - '.github/workflows/ios-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'app/src/main/assets/live2d/**'
+      - 'app/src/main/res/drawable-nodpi/app_icon.png'
+      - '.github/workflows/ios-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Compile and smoke-test iOS
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - name: Checkout shared app source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ios
+            app/src/main/assets/live2d
+            app/src/main/res/drawable-nodpi/app_icon.png
+          sparse-checkout-cone-mode: false
+
+      - name: Inspect Xcode and prepare app icon
+        run: |
+          set -euxo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          bash ios/scripts/prepare-assets.sh
+          plutil -lint ios/HoshinaAssistant/Info.plist
+          mkdir -p build/ios-ci
+
+      - name: Build without Apple signing
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/HoshinaAssistant.xcodeproj \
+            -scheme HoshinaAssistant \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios-ci/DerivedData \
+            -resultBundlePath build/ios-ci/build.xcresult \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build/ios-ci/build.log
+
+      - name: Boot simulator and launch app
+        run: |
+          set -euo pipefail
+          DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; devices=[d for runtime, group in sorted(data.items(),reverse=True) if "SimRuntime.iOS-" in runtime for d in group if d.get("isAvailable") and d["name"].startswith("iPhone")]; print(devices[0]["udid"] if devices else "")')"
+          test -n "$DEVICE_ID"
+          echo "SIMULATOR_ID=$DEVICE_ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          APP="build/ios-ci/DerivedData/Build/Products/Debug-iphonesimulator/HoshinaAssistant.app"
+          test -d "$APP"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
+          xcrun simctl install "$DEVICE_ID" "$APP"
+          xcrun simctl launch "$DEVICE_ID" "$BUNDLE_ID"
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot build/ios-ci/launch.png
+          # A second launch must succeed; this is a startup smoke test, not an end-to-end backend test.
+          xcrun simctl launch --terminate-running-process "$DEVICE_ID" "$BUNDLE_ID"
+          ditto -c -k --keepParent "$APP" build/ios-ci/HoshinaAssistant-simulator.zip
+
+      - name: Upload build logs and simulator app
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoshina-iOS-simulator-${{ github.run_number }}
+          path: |
+            build/ios-ci/build.log
+            build/ios-ci/build.xcresult
+            build/ios-ci/launch.png
+            build/ios-ci/HoshinaAssistant-simulator.zip
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Shut down simulator
+        if: always()
+        run: |
+          if [[ -n "${SIMULATOR_ID:-}" ]]; then
+            xcrun simctl shutdown "$SIMULATOR_ID" || true
+          fi
+
+  device:
+    name: Build unsigned iPhone IPA
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout shared app source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ios
+            app/src/main/assets/live2d
+            app/src/main/res/drawable-nodpi/app_icon.png
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare and compile for physical iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          bash ios/scripts/prepare-assets.sh
+          plutil -lint ios/HoshinaAssistant/Info.plist
+          mkdir -p build/ios-device
+          xcodebuild \
+            -project ios/HoshinaAssistant.xcodeproj \
+            -scheme HoshinaAssistant \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-device/DerivedData \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build/ios-device/build.log
+
+      - name: Validate device binary and package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="build/ios-device/DerivedData/Build/Products/Release-iphoneos/HoshinaAssistant.app"
+          test -d "$APP"
+          EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
+          test -f "$APP/$EXECUTABLE"
+          test "$(xcrun lipo -archs "$APP/$EXECUTABLE")" = arm64
+          xcrun vtool -show-build "$APP/$EXECUTABLE" | tee build/ios-device/platform.log
+          grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' build/ios-device/platform.log
+          python3 - "$APP/Info.plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              p = plistlib.load(f)
+          assert p["CFBundleSupportedPlatforms"] == ["iPhoneOS"], p
+          assert p["DTPlatformName"] == "iphoneos", p
+          print("Verified iPhoneOS bundle:", p["CFBundleIdentifier"], p["CFBundleShortVersionString"])
+          PY
+          test ! -e "$APP/embedded.mobileprovision"
+          mkdir -p build/ios-device/Payload
+          ditto "$APP" build/ios-device/Payload/HoshinaAssistant.app
+          ditto -c -k --keepParent build/ios-device/Payload build/ios-device/HoshinaAssistant-unsigned.ipa
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("build/ios-device/HoshinaAssistant-unsigned.ipa") as z:
+              assert z.testzip() is None
+              assert "Payload/HoshinaAssistant.app/Info.plist" in z.namelist()
+          PY
+
+      - name: Upload unsigned IPA for personal signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoshina-iOS-device-unsigned
+          path: build/ios-device/HoshinaAssistant-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
