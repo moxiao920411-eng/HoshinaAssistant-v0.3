@@ -1,0 +1,50 @@
+name: Android NOVA CI
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '.github/workflows/android-nova-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-nova-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK tools
+        uses: android-actions/setup-android@v4
+      - name: Install Android build tools
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          printf 'sdk.dir=%s\n' "${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path missing}}" > local.properties
+      - name: Unit tests and debug APK
+        run: |
+          set -euo pipefail
+          mkdir -p build/nova-ci
+          java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:testDebugUnitTest :app:assembleDebug --no-daemon 2>&1 | tee build/nova-ci/gradle.log
+      - name: Upload APK and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoshina-Android-NOVA-debug
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/reports/tests/testDebugUnitTest
+            build/nova-ci/gradle.log
+          if-no-files-found: warn
+          retention-days: 14
