@@ -83,6 +83,7 @@ import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hoshina.assistant.R
+import com.hoshina.assistant.nova.NovaPanel
 import com.hoshina.assistant.domain.model.ChatMessage
 import com.hoshina.assistant.voice.SpeechToTextManager
 import com.hoshina.assistant.voice.TextToSpeechManager
@@ -105,6 +106,7 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val novaState by viewModel.nova.state.collectAsStateWithLifecycle()
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -130,7 +132,7 @@ fun ChatScreen(
     }
     LaunchedEffect(viewModel) {
         viewModel.speakEvents.collectLatest { text ->
-            speakAssistantText(text)
+            if (!viewModel.nova.state.value.open) speakAssistantText(text)
         }
     }
 
@@ -148,6 +150,15 @@ fun ChatScreen(
     }
     DisposableEffect(Unit) {
         onDispose { speechManager.destroy() }
+    }
+
+    LaunchedEffect(novaState.open) {
+        if (novaState.open) {
+            speechManager.cancelListening()
+            ttsManager.stop()
+            viewModel.setAssistantSpeaking(false)
+            dismissKeyboard()
+        }
     }
 
     var pendingVoiceStart by remember { mutableStateOf(false) }
@@ -257,9 +268,11 @@ fun ChatScreen(
                 onClearChat = viewModel::clearChat,
                 clearEnabled = uiState.messages.isNotEmpty() && !uiState.isLoading,
                 onOpenSettings = onOpenSettings,
+                onOpenNova = { if (!uiState.isLoading) viewModel.nova.open() else viewModel.showError("請等待目前 AI 回覆完成。") },
             )
         }
     }
+    NovaPanel(viewModel.nova)
 }
 
 @Composable
@@ -293,6 +306,7 @@ private fun ImmersiveTopChrome(
     onClearChat: () -> Unit,
     clearEnabled: Boolean,
     onOpenSettings: () -> Unit,
+    onOpenNova: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -338,6 +352,14 @@ private fun ImmersiveTopChrome(
                         .background(Color.White.copy(alpha = 0.72f)),
                 )
             }
+            Text(
+                text = "NOVA · 本機工具",
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF413B70)).clickable(onClick = onOpenNova)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
         }
 
         Column(

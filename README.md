@@ -78,6 +78,10 @@ Change it in the app: **Settings** (gear icon) → save your base URL.
 
 Find your PC IP: `ipconfig` (Windows) → IPv4 address.
 
+## NOVA 本機智慧工具（Android）
+
+在聊天畫面開啟 NOVA，或輸入 `NOVA 開啟設定`。支援確認式本機 App 指令、代號記憶、習慣統計、授權資料夾搜尋、網路／YouTube 搜尋、裝置端語音與 Home Assistant 燈光。詳見 [Android NOVA 使用說明](docs/NOVA-ANDROID.md)。
+
 ## 3. Features
 
 - **Text chat**: type → Send → AI reply (multi-turn memory, persisted on device)

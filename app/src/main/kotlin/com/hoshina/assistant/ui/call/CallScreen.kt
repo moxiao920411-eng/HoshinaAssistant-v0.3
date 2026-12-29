@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hoshina.assistant.R
+import com.hoshina.assistant.nova.NovaPanel
 import com.hoshina.assistant.ui.chat.ChatViewModel
 import com.hoshina.assistant.voice.SpeechToTextManager
 import com.hoshina.assistant.voice.TextToSpeechManager
@@ -61,6 +62,7 @@ fun CallScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val novaState by viewModel.nova.state.collectAsStateWithLifecycle()
     val micPermissionMessage = stringResource(R.string.chat_mic_permission_required)
     var partialText by remember { mutableStateOf("") }
     var pendingVoiceStart by remember { mutableStateOf(false) }
@@ -74,6 +76,7 @@ fun CallScreen(
     }
     LaunchedEffect(viewModel) {
         viewModel.speakEvents.collectLatest { text ->
+            if (viewModel.nova.state.value.open) return@collectLatest
             isSpeaking = true
             ttsManager.speak(text) {
                 isSpeaking = false
@@ -132,8 +135,17 @@ fun CallScreen(
         startCallInput()
     }
 
-    LaunchedEffect(callActive, uiState.isLoading, uiState.isListening, isSpeaking) {
-        if (callActive && !uiState.isLoading && !uiState.isListening && !isSpeaking) {
+    LaunchedEffect(novaState.open) {
+        if (novaState.open) {
+            callActive = false
+            speechManager.cancelListening()
+            ttsManager.stop()
+            isSpeaking = false
+        }
+    }
+
+    LaunchedEffect(callActive, uiState.isLoading, uiState.isListening, isSpeaking, novaState.open) {
+        if (!novaState.open && callActive && !uiState.isLoading && !uiState.isListening && !isSpeaking) {
             delay(450L)
             startCallInput()
         }
@@ -272,6 +284,7 @@ fun CallScreen(
             }
         }
     }
+    NovaPanel(viewModel.nova)
 }
 
 private object CallThinkingFillers {

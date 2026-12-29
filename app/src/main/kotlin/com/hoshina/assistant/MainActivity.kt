@@ -104,6 +104,13 @@ class MainActivity : ComponentActivity() {
             }
             var startupError by remember { mutableStateOf<String?>(null) }
             var isLive2DReady by remember { mutableStateOf(false) }
+            var allowUiWithoutModel by remember { mutableStateOf(false) }
+            LaunchedEffect(isStartupCheckComplete) {
+                if (isStartupCheckComplete) {
+                    delay(8_000L)
+                    allowUiWithoutModel = true
+                }
+            }
             var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
 
             LaunchedEffect(Unit) {
@@ -112,6 +119,7 @@ class MainActivity : ComponentActivity() {
                     app = app,
                     onStatusChange = { message -> startupMessage = message },
                 ).onSuccess { result ->
+                    if (isStartupCheckComplete) return@onSuccess
                     if (result.updateInfo != null) {
                         updateInfo = result.updateInfo
                         startupMessage = "\u767c\u73fe\u65b0\u7248\u672c\uff0c\u8acb\u5148\u78ba\u8a8d\u66f4\u65b0"
@@ -119,8 +127,10 @@ class MainActivity : ComponentActivity() {
                         isStartupCheckComplete = true
                     }
                 }.onFailure {
+                    if (isStartupCheckComplete) return@onFailure
                     startupError = "\u7121\u6cd5\u9023\u63a5\u5f8c\u7aef API\uff0c\u8acb\u78ba\u8a8d\u5df2\u555f\u52d5\u5f8c\u7aef BAT"
                     startupMessage = "\u5f8c\u7aef API \u9023\u63a5\u5931\u6557"
+                    isStartupCheckComplete = true
                 }
             }
 
@@ -152,6 +162,7 @@ class MainActivity : ComponentActivity() {
                                 ),
                             )
                             val chatState by chatViewModel.uiState.collectAsStateWithLifecycle()
+                            LaunchedEffect(startupError) { startupError?.let { chatViewModel.showError(it) } }
 
                             if (isStartupCheckComplete) {
                                 Live2DStage(
@@ -173,9 +184,14 @@ class MainActivity : ComponentActivity() {
                                 !isStartupCheckComplete -> StartupCheckScreen(
                                     message = startupMessage,
                                     error = startupError,
+                                    onContinue = {
+                                        isStartupCheckComplete = true
+                                        allowUiWithoutModel = true
+                                        chatViewModel.nova.open()
+                                    },
                                     modifier = Modifier.zIndex(3f),
                                 )
-                                !isLive2DReady -> ModelLoadingBlocker(
+                                !isLive2DReady && !allowUiWithoutModel -> ModelLoadingBlocker(
                                     message = "\u6a21\u578b\u52a0\u8f09\u4e2d",
                                     modifier = Modifier.zIndex(3f),
                                 )
@@ -316,11 +332,13 @@ private fun UpdateDialog(
 private fun StartupCheckScreen(
     message: String,
     error: String?,
+    onContinue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LoadingBlocker(
         message = message,
         error = error,
+        onContinue = onContinue,
         modifier = modifier,
     )
 }
@@ -341,6 +359,7 @@ private fun ModelLoadingBlocker(
 private fun LoadingBlocker(
     message: String,
     error: String?,
+    onContinue: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var loadingDotCount by remember { mutableIntStateOf(0) }
@@ -377,6 +396,9 @@ private fun LoadingBlocker(
                     text = "$message${".".repeat(loadingDotCount)}",
                     color = Color.White.copy(alpha = 0.92f),
                 )
+                onContinue?.let { action ->
+                    TextButton(onClick = action) { Text("先使用 NOVA 本機工具") }
+                }
                 error?.let {
                     Text(
                         text = it,

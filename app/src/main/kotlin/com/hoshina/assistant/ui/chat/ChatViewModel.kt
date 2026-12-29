@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hoshina.assistant.R
+import com.hoshina.assistant.nova.NovaController
 import com.hoshina.assistant.core.time.DeviceTimeProvider
 import com.hoshina.assistant.data.repository.ChatRepository
 import com.hoshina.assistant.data.repository.ReminderRepository
@@ -43,6 +44,8 @@ class ChatViewModel(
     private val userMemoryRepository: UserMemoryRepository,
     application: Application,
 ) : AndroidViewModel(application) {
+
+    val nova = NovaController(application.applicationContext, viewModelScope)
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -127,6 +130,8 @@ class ChatViewModel(
     ) {
         val trimmed = content.trim()
         if (trimmed.isEmpty() || _uiState.value.isLoading) return
+        // Explicit NOVA commands are isolated from the model backend and chat history.
+        if (nova.submit(trimmed)) return
 
         refreshDeviceTime()
         _uiState.update { it.copy(isLoading = true, error = null, reminderNotice = null) }

@@ -3,6 +3,7 @@ package com.hoshina.assistant.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
 import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -15,12 +16,19 @@ class SpeechToTextManager(
     private val onFinalResult: (String) -> Unit,
     private val onError: (String) -> Unit,
     private val onListeningChanged: (Boolean) -> Unit = {},
+    private val onDeviceOnly: Boolean = false,
 ) {
     private var speechRecognizer: SpeechRecognizer? = null
     private var isListening = false
+    private var acceptResults = false
 
     val isAvailable: Boolean
-        get() = SpeechRecognizer.isRecognitionAvailable(context)
+        get() = speechRecognizer != null && platformAvailable
+
+    private val platformAvailable: Boolean
+        get() = if (onDeviceOnly) {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        } else SpeechRecognizer.isRecognitionAvailable(context)
 
     private val recognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = Unit
@@ -37,6 +45,8 @@ class SpeechToTextManager(
         }
 
         override fun onError(error: Int) {
+            if (!acceptResults) return
+            acceptResults = false
             isListening = false
             onListeningChanged(false)
 
@@ -64,6 +74,8 @@ class SpeechToTextManager(
         }
 
         override fun onResults(results: Bundle?) {
+            if (!acceptResults) return
+            acceptResults = false
             isListening = false
             onListeningChanged(false)
 
@@ -76,6 +88,7 @@ class SpeechToTextManager(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if (!acceptResults) return
             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val text = matches?.firstOrNull()?.trim().orEmpty()
 
@@ -89,12 +102,14 @@ class SpeechToTextManager(
 
     init {
         val appContext = context.applicationContext
-        speechRecognizer = if (SpeechRecognizer.isRecognitionAvailable(appContext)) {
+        speechRecognizer = if (platformAvailable) {
             try {
                 if (Looper.myLooper() != Looper.getMainLooper()) {
                     null
                 } else {
-                    SpeechRecognizer.createSpeechRecognizer(appContext).also { recognizer ->
+                    (if (onDeviceOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+                    } else SpeechRecognizer.createSpeechRecognizer(appContext)).also { recognizer ->
                         recognizer.setRecognitionListener(recognitionListener)
                     }
                 }
@@ -111,11 +126,12 @@ class SpeechToTextManager(
     }
 
     fun startListening() {
-        if (!isAvailable || isListening) return
+        if (!isAvailable || isListening || acceptResults) return
         speechRecognizer ?: return   // ✅ 修正：避免 null crash
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            if (onDeviceOnly) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_000L)
@@ -124,9 +140,14 @@ class SpeechToTextManager(
         }
 
         isListening = true
+        acceptResults = true
         onListeningChanged(true)
-
-        speechRecognizer?.startListening(intent)
+        try {
+            speechRecognizer?.startListening(intent)
+        } catch (_: RuntimeException) {
+            cancelListening()
+            onError(context.getString(R.string.stt_error_client))
+        }
     }
 
     fun stopListening() {
@@ -138,7 +159,15 @@ class SpeechToTextManager(
         onListeningChanged(false)
     }
 
+    fun cancelListening() {
+        acceptResults = false
+        runCatching { speechRecognizer?.cancel() }
+        isListening = false
+        onListeningChanged(false)
+    }
+
     fun destroy() {
+        cancelListening()
         speechRecognizer?.destroy()
         speechRecognizer = null
         isListening = false
