@@ -1,0 +1,101 @@
+name: iOS CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'app/src/main/assets/live2d/**'
+      - 'app/src/main/res/drawable-nodpi/app_icon.png'
+      - '.github/workflows/ios-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'app/src/main/assets/live2d/**'
+      - 'app/src/main/res/drawable-nodpi/app_icon.png'
+      - '.github/workflows/ios-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Compile and smoke-test iOS
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - name: Checkout shared app source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ios
+            app/src/main/assets/live2d
+            app/src/main/res/drawable-nodpi/app_icon.png
+          sparse-checkout-cone-mode: false
+
+      - name: Inspect Xcode and prepare app icon
+        run: |
+          set -euxo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          bash ios/scripts/prepare-assets.sh
+          plutil -lint ios/HoshinaAssistant/Info.plist
+          mkdir -p build/ios-ci
+
+      - name: Build without Apple signing
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/HoshinaAssistant.xcodeproj \
+            -scheme HoshinaAssistant \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios-ci/DerivedData \
+            -resultBundlePath build/ios-ci/build.xcresult \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build/ios-ci/build.log
+
+      - name: Boot simulator and launch app
+        run: |
+          set -euo pipefail
+          DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; devices=[d for runtime, group in sorted(data.items(),reverse=True) if "SimRuntime.iOS-" in runtime for d in group if d.get("isAvailable") and d["name"].startswith("iPhone")]; print(devices[0]["udid"] if devices else "")')"
+          test -n "$DEVICE_ID"
+          echo "SIMULATOR_ID=$DEVICE_ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          APP="build/ios-ci/DerivedData/Build/Products/Debug-iphonesimulator/HoshinaAssistant.app"
+          test -d "$APP"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
+          xcrun simctl install "$DEVICE_ID" "$APP"
+          xcrun simctl launch "$DEVICE_ID" "$BUNDLE_ID"
+          sleep 5
+          xcrun simctl io "$DEVICE_ID" screenshot build/ios-ci/launch.png
+          # A second launch must succeed; this is a startup smoke test, not an end-to-end backend test.
+          xcrun simctl launch --terminate-running-process "$DEVICE_ID" "$BUNDLE_ID"
+          ditto -c -k --keepParent "$APP" build/ios-ci/HoshinaAssistant-simulator.zip
+
+      - name: Upload build logs and simulator app
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoshina-iOS-simulator-${{ github.run_number }}
+          path: |
+            build/ios-ci/build.log
+            build/ios-ci/build.xcresult
+            build/ios-ci/launch.png
+            build/ios-ci/HoshinaAssistant-simulator.zip
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Shut down simulator
+        if: always()
+        run: |
+          if [[ -n "${SIMULATOR_ID:-}" ]]; then
+            xcrun simctl shutdown "$SIMULATOR_ID" || true
+          fi
