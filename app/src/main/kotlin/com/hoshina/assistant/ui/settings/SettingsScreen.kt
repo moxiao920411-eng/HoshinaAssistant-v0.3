@@ -45,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hoshina.assistant.R
+import com.hoshina.assistant.reminder.ReminderPermissionControls
 import com.hoshina.assistant.data.local.SettingsRepositoryImpl
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,6 +96,8 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            Text("通知與提醒授權", style = MaterialTheme.typography.titleMedium)
+            ReminderPermissionControls()
             Text(
                 text = stringResource(R.string.settings_language_title),
                 style = MaterialTheme.typography.titleMedium,

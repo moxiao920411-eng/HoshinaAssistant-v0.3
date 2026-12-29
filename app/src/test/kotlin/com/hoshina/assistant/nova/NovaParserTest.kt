@@ -13,9 +13,20 @@ class NovaParserTest {
     @Test fun rejectsArbitraryActions() {
         assertNull(NovaParser.parse("請問怎麼開啟設定？"))
         assertEquals(NovaCommand.Unsupported, NovaParser.parse("刪除檔案"))
-        assertNull(NovaParser.parse("開啟 com.unknown.package"))
+        assertEquals(NovaCommand.OpenNamed("com.unknown.package"), NovaParser.parse("開啟 com.unknown.package"))
+        assertNull(NovaParser.parse("開啟 intent://example"))
+        assertEquals(NovaCommand.OpenNamed("LINE"), NovaParser.parse("NOVA 開啟 LINE"))
+        assertEquals(NovaCommand.Permissions, NovaParser.parse("顯示權限"))
+        assertFalse(NovaParser.canStoreAlias(NovaCommand.LaunchApp(NovaApp("LINE", "example.app", "Main", "signer"))))
         assertFalse(NovaParser.canStoreAlias(NovaCommand.Alias("A")))
         assertFalse(NovaParser.canStoreAlias(NovaCommand.SetAlias("A", "開啟設定")))
+    }
+    @Test fun appPermissionBindsPackageAndSigner() {
+        val grant = NovaAppGrant("Example", "com.example.app", "signatureA")
+        assertTrue(grant.matches(NovaApp("Example", "com.example.app", "Main", "signatureA")))
+        assertFalse(grant.matches(NovaApp("Example", "com.different.app", "Main", "signatureA")))
+        assertFalse(grant.matches(NovaApp("Example", "com.example.app", "Main", "signatureB")))
+        assertFalse(grant.matches(NovaApp("Example", "com.example.app", "Main", "")))
     }
     @Test fun aliasAndLamp() {
         assertEquals(NovaCommand.SetAlias("A", "開啟設定"), NovaParser.parse("設定代號 a 是 開啟設定"))

@@ -37,4 +37,13 @@
 GitHub Actions 的 Android NOVA CI 將測試 parser 並建立 debug APK。實機仍需測試：離線啟動、權限拒絕、App Intent（手機廠牌可能不同）、語音喚醒、取消確認、檔案授權／撤銷、Home Assistant 實際設備及原有聊天。
 
 ## 與 Windows NOVA 的差異
-固定 Android 白名單取代 Windows .exe 及新增白名單密語；不開放任意程式、任意 shell、強制關閉其他 App 或全磁碟掃描。瀏覽器使用標準 Intent，不開啟 DevTools 除錯服務。沒有移植 Windows Whisper 背景監聽、桌面 3D 狀態動畫和自動播放。習慣建議只供參考，不自動執行。
+使用者可確認授權已安裝 App，取代 Windows .exe 與密語白名單；不開放任意程式、任意 shell、強制關閉其他 App 或全磁碟掃描。瀏覽器使用標準 Intent，不開啟 DevTools 除錯服務。沒有移植 Windows Whisper 背景監聽、桌面 3D 狀態動畫和自動播放。習慣建議只供參考，不自動執行。
+
+## 使用者確認式權限（新增）
+- 輸入 `NOVA 開啟 LINE` 等非內建 App 名稱，或由 NOVA 面板「選擇 App」搜尋已安裝、可公開啟動的 App。選擇後可拒絕、只允許此次，或記住授權並開啟；已記住的 App 仍需確認實際開啟。授權只綁定套件及簽章，不會取得其他 App 的資料或系統權限；簽章變更須重新授權。
+- `NOVA 權限管理` 可查看及撤銷 App 授權；拒絕不會啟動任何 App，不會將未授權 App 的資料上傳。
+- 首次搜尋檔案時出現授權提示：由原生資料夾選擇器授予讀取權，再確認搜尋；可拒絕或撤銷。
+- 麥克風在點選語音指令時才請求。通知和精準提醒不在開機時自動索取，於 Hoshina 設定或 NOVA 權限管理按相應按鈕開啟 Android 原生授權。拒絕時仍可使用不依賴此權限的功能。
+- 不要求 QUERY_ALL_PACKAGES、MANAGE_EXTERNAL_STORAGE、Accessibility、root、任意 shell 或 App 內其他資料的存取權；Android 不允許 App 藉由自己的確認按鈕繞過系統限制。
+
+未授予精準提醒時，系統可使用非精準排程，通知可能延遲。

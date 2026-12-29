@@ -1,6 +1,5 @@
 package com.hoshina.assistant
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -56,7 +55,6 @@ import com.hoshina.assistant.data.remote.BackendUrlResolver
 import com.hoshina.assistant.data.remote.RetrofitProvider
 import com.hoshina.assistant.di.ChatViewModelFactory
 import com.hoshina.assistant.di.SettingsViewModelFactory
-import com.hoshina.assistant.reminder.ReminderPermissionHelper
 import com.hoshina.assistant.ui.chat.ChatViewModel
 import com.hoshina.assistant.ui.live2d.Live2DStage
 import com.hoshina.assistant.ui.navigation.AppNavGraph
@@ -79,18 +77,9 @@ private data class StartupCheckResult(
 
 class MainActivity : ComponentActivity() {
 
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { }
-
-    private val exactAlarmLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestReminderPermissions()
         setupCompanionMessages()
 
         val app = application as HoshinaApplication
@@ -215,17 +204,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-    }
-
-    private fun requestReminderPermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (!ReminderPermissionHelper.hasNotificationPermission(this)) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        if (!ReminderPermissionHelper.canScheduleExactAlarms(this)) {
-            exactAlarmLauncher.launch(ReminderPermissionHelper.exactAlarmSettingsIntent(this))
         }
     }
 

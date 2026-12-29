@@ -6,6 +6,10 @@ sealed interface NovaCommand {
     data object Status : NovaCommand
     data object Habits : NovaCommand
     data object Memory : NovaCommand
+    data object Permissions : NovaCommand
+    data class OpenNamed(val name: String) : NovaCommand
+    /** Internal only: emitted after selecting a real launcher activity, never parsed from model text. */
+    data class LaunchApp(val app: NovaApp) : NovaCommand
     data class Open(val target: AppTarget) : NovaCommand
     data class WebSearch(val query: String, val youtube: Boolean = false) : NovaCommand
     data class FileSearch(val query: String) : NovaCommand
@@ -13,6 +17,11 @@ sealed interface NovaCommand {
     data class Alias(val name: String) : NovaCommand
     data class Light(val name: String, val enabled: Boolean) : NovaCommand
     data object Unsupported : NovaCommand
+}
+
+data class NovaApp(val label: String, val packageName: String, val activityName: String, val signer: String = "")
+data class NovaAppGrant(val label: String, val packageName: String, val signer: String) {
+    fun matches(app: NovaApp): Boolean = signer.isNotBlank() && packageName == app.packageName && signer == app.signer
 }
 
 enum class AppTarget(val display: String) {
@@ -41,6 +50,7 @@ object NovaParser {
             "顯示狀態", "本機狀態", "nova狀態" -> return NovaCommand.Status
             "顯示習慣", "查看習慣", "習慣建議" -> return NovaCommand.Habits
             "顯示代號", "查看代號", "長期記憶" -> return NovaCommand.Memory
+            "權限管理", "顯示權限", "管理授權" -> return NovaCommand.Permissions
         }
         aliasPattern.matchEntire(text)?.let { return NovaCommand.SetAlias(it.groupValues[1].uppercase(), it.groupValues[2]) }
         recallPattern.matchEntire(text)?.let { return NovaCommand.Alias(it.groupValues[1].uppercase()) }
@@ -66,12 +76,15 @@ object NovaParser {
         Regex("""^(?:打開|開啟|關閉|關掉)\s*(.{1,30}燈)$""").matchEntire(text)?.let {
             return NovaCommand.Light(it.groupValues[1].trim(), text.startsWith("打開") || text.startsWith("開啟"))
         }
+        // Unlisted app names become a permission request, never an arbitrary intent.
+        Regex("""^(?:請|幫我)?\s*(?:開啟|打開)\s*([\p{L}\p{N} ._+\-]{1,80})$""", RegexOption.IGNORE_CASE)
+            .matchEntire(text)?.let { return NovaCommand.OpenNamed(it.groupValues[1].trim()) }
         return null
     }
 
     /** Aliases only point to one deterministically parsed non-management command. */
     fun canStoreAlias(command: NovaCommand): Boolean = when (command) {
-        is NovaCommand.Open, is NovaCommand.WebSearch, is NovaCommand.FileSearch, is NovaCommand.Light,
+        is NovaCommand.Open, is NovaCommand.OpenNamed, is NovaCommand.WebSearch, is NovaCommand.FileSearch, is NovaCommand.Light,
         NovaCommand.Status, NovaCommand.Habits -> true
         else -> false
     }

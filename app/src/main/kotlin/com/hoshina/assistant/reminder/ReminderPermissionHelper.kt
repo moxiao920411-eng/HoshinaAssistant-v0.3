@@ -20,7 +20,7 @@ object ReminderPermissionHelper {
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+        ) == PackageManager.PERMISSION_GRANTED && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
     fun canScheduleExactAlarms(context: Context): Boolean {

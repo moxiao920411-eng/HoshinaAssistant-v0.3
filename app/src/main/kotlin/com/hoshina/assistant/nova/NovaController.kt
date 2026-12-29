@@ -34,6 +34,12 @@ data class NovaState(
     val busy: Boolean = false,
     val folderSelected: Boolean = false,
     val lampConfigured: Boolean = false,
+    val permissionsOpen: Boolean = false,
+    val appPickerOpen: Boolean = false,
+    val appQuery: String = "",
+    val apps: List<NovaApp> = emptyList(),
+    val approvedApps: List<NovaAppGrant> = emptyList(),
+    val folderRequest: NovaCommand.FileSearch? = null,
 )
 
 /** Never shares local aliases, file names, device data, or tokens with the chat API. */
@@ -44,7 +50,9 @@ class NovaController(private val context: Context, private val scope: CoroutineS
     }.getOrElse { JSONObject() }
     private val aliases = data.optJSONObject("aliases") ?: JSONObject().also { data.put("aliases", it) }
     private val stats = data.optJSONObject("stats") ?: JSONObject().also { data.put("stats", it) }
-    private val _state = MutableStateFlow(NovaState(folderSelected = validFolder() != null))
+    private val grants = data.optJSONObject("appGrants") ?: JSONObject().also { data.put("appGrants", it) }
+    private val catalog = NovaApps(context)
+    private val _state = MutableStateFlow(NovaState(folderSelected = validFolder() != null, approvedApps = appGrants()))
     val state = _state.asStateFlow()
     private var lamp: LampConfig? = null
     private var work: Job? = null
@@ -72,6 +80,38 @@ class NovaController(private val context: Context, private val scope: CoroutineS
     private fun say(text: String, user: Boolean = false) {
         _state.update { it.copy(entries = (it.entries + NovaEntry(user, text)).takeLast(80)) }
     }
+    private fun appGrants(): List<NovaAppGrant> = grants.keys().asSequence().mapNotNull { key ->
+        val item = grants.optJSONObject(key) ?: return@mapNotNull null
+        NovaAppGrant(item.optString("label"), key, item.optString("signer"))
+    }.sortedBy { it.label }
+
+    fun isAppGranted(app: NovaApp): Boolean = appGrants().any { it.matches(app) }
+
+    fun showPermissions() { _state.update { it.copy(permissionsOpen = true, approvedApps = appGrants()) } }
+    fun hidePermissions() { _state.update { it.copy(permissionsOpen = false) } }
+
+    fun showAppPicker(query: String = "") {
+        if (_state.value.busy || _state.value.pending != null || _state.value.folderRequest != null) return
+        val matches = runCatching { catalog.discover(query) }.getOrDefault(emptyList())
+        _state.update { it.copy(appPickerOpen = true, appQuery = query, apps = matches.take(100)) }
+    }
+    fun cancelAppPicker() { _state.update { it.copy(appPickerOpen = false, apps = emptyList()) } }
+    fun selectApp(candidate: NovaApp) {
+        if (!_state.value.appPickerOpen || _state.value.busy || _state.value.pending != null || candidate !in _state.value.apps) return
+        val verified = catalog.resolve(candidate)
+        if (verified == null) { say("此 App 已移除或無法驗證。請重新搜尋。"); cancelAppPicker(); return }
+        cancelAppPicker()
+        if (grants.has(verified.packageName) && !isAppGranted(verified)) {
+            revokeApp(verified.packageName)
+            say("App 簽章已變更，需要重新授權。")
+        }
+        confirmRequest(NovaCommand.LaunchApp(verified))
+    }
+    fun revokeApp(packageName: String) {
+        grants.remove(packageName)
+        _state.update { it.copy(approvedApps = appGrants(), pending = if ((it.pending as? NovaCommand.LaunchApp)?.app?.packageName == packageName) null else it.pending) }
+        say(if (persist()) "已撤銷 App 授權。" else "本次已撤銷，但設定儲存失敗。")
+    }
     fun open() {
         _state.update { it.copy(open = true, folderSelected = validFolder() != null) }
         if (_state.value.entries.isEmpty()) say("我是 NOVA 本機工具。輸入「開啟設定」、「搜尋檔案 報告」或「顯示習慣」。")
@@ -79,14 +119,14 @@ class NovaController(private val context: Context, private val scope: CoroutineS
     fun close() {
         work?.cancel()
         work = null
-        _state.update { it.copy(open = false, pending = null, busy = false) }
+        _state.update { it.copy(open = false, pending = null, busy = false, appPickerOpen = false, apps = emptyList(), folderRequest = null, permissionsOpen = false) }
     }
     fun submit(text: String, explicit: Boolean = false): Boolean {
         val trimmed = text.trim()
         // Only explicit NOVA prefix routes from ordinary AI chat. Tool panel accepts its own commands.
         if (!explicit && !NovaParser.hasPrefix(trimmed)) return false
         open()
-        if (_state.value.busy || _state.value.pending != null) {
+        if (_state.value.busy || _state.value.pending != null || _state.value.appPickerOpen || _state.value.folderRequest != null) {
             say("請先完成目前的操作或取消確認。")
             return true
         }
@@ -108,7 +148,7 @@ class NovaController(private val context: Context, private val scope: CoroutineS
     }
     private fun dispatch(command: NovaCommand) {
         when (command) {
-            NovaCommand.Help -> say("開啟設定／相機／計算機／瀏覽器／檔案／YouTube；搜尋網路 關鍵字；播放 歌名（開啟 YouTube 搜尋）；搜尋檔案 關鍵字；設定代號 A 是 開啟設定；代號 A；顯示代號／狀態／習慣；開啟或關閉已設定的燈。")
+            NovaCommand.Help -> say("開啟設定／相機／計算機／瀏覽器／檔案／YouTube，或開啟已安裝 App（例如 LINE，需確認授權）；權限管理；搜尋網路 關鍵字；播放 歌名（開啟 YouTube 搜尋）；搜尋檔案 關鍵字；設定代號 A 是 開啟設定；代號 A；顯示代號／狀態／習慣；開啟或關閉已設定的燈。")
             NovaCommand.Status -> {
                 val battery = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 say("電量：${battery?.takeIf { it in 0..100 }?.let { "$it%" } ?: "未知"}\n檔案授權：${if (validFolder() != null) "已選擇資料夾" else "未授權"}\n家電：${if (lamp != null) "已設定（本次使用）" else "未設定"}\n所有 NOVA 指令不會送到 Hoshina 聊天 API。")
@@ -122,6 +162,15 @@ class NovaController(private val context: Context, private val scope: CoroutineS
                 }.toList()
                 say(if (report.isEmpty()) "尚未有操作紀錄。" else report.joinToString("\n", postfix = "\n建議將常用指令設為代號。不會自動執行。"))
             }
+            NovaCommand.Permissions -> showPermissions()
+            is NovaCommand.OpenNamed -> {
+                showAppPicker(command.name)
+                val exact = _state.value.apps.filter { it.label.equals(command.name, true) || it.packageName.equals(command.name, true) }
+                val known = exact.singleOrNull()?.let { catalog.resolve(it) }
+                if (known != null && isAppGranted(known)) selectApp(exact.single())
+                else say("請選擇要開啟的已安裝 App，再確認授權。")
+            }
+            is NovaCommand.LaunchApp -> say("請直接選擇 App 以確認授權。")
             NovaCommand.Memory -> say(aliases.keys().asSequence().map { "$it：${aliases.optString(it)}" }.toList().joinToString("\n").ifBlank { "尚未設定代號。" })
             is NovaCommand.SetAlias -> {
                 val parsed = NovaParser.parse(command.command)
@@ -139,7 +188,10 @@ class NovaController(private val context: Context, private val scope: CoroutineS
                 else say("找不到有效的代號 ${command.name}。")
             }
             NovaCommand.Unsupported -> say("Android 不支援任意 shell、強制關閉其他 App、關機或刪除檔案。NOVA 不會執行這些操作。")
-            is NovaCommand.FileSearch -> if (validFolder() == null) say("請先使用下方「選擇檔案資料夾」授權讀取。") else confirmRequest(command)
+            is NovaCommand.FileSearch -> if (validFolder() == null) {
+                _state.update { it.copy(folderRequest = command) }
+                say("需要讀取資料夾授權；請確認後使用 Android 系統選擇器。")
+            } else confirmRequest(command)
             is NovaCommand.Light -> if (lamp?.name != command.name) say("尚未設定這盞燈的 Home Assistant 連線。") else confirmRequest(command)
             is NovaCommand.Open, is NovaCommand.WebSearch -> confirmRequest(command)
         }
@@ -151,17 +203,33 @@ class NovaController(private val context: Context, private val scope: CoroutineS
     }
     fun describe(command: NovaCommand): String = when (command) {
         is NovaCommand.Open -> "開啟 ${command.target.display}"
+        is NovaCommand.LaunchApp -> "開啟 ${command.app.label}（${command.app.packageName}）"
         is NovaCommand.WebSearch -> "在${if (command.youtube) " YouTube" else "網路"}搜尋「${command.query}」；搜尋詞將送至該網站"
         is NovaCommand.FileSearch -> "搜尋已授權的資料夾：「${command.query}」"
         is NovaCommand.Light -> "${if (command.enabled) "開啟" else "關閉"} ${command.name}"
         else -> "執行本機指令"
     }
-    fun confirm(activityContext: Context) {
+    fun confirm(activityContext: Context, rememberApp: Boolean = false) {
         val command = _state.value.pending ?: return
         _state.update { it.copy(pending = null, busy = true) }
         work = scope.launch {
             try {
                 when (command) {
+                    is NovaCommand.LaunchApp -> {
+                        val app = command.app
+                        val intent = catalog.intent(app) ?: error("App identity changed")
+                        if (rememberApp && !isAppGranted(app)) {
+                            grants.put(app.packageName, JSONObject().put("label", app.label).put("signer", app.signer))
+                            if (!persist()) {
+                                grants.remove(app.packageName)
+                                say("無法儲存授權，本次僅執行一次。")
+                            }
+                            _state.update { it.copy(approvedApps = appGrants()) }
+                        }
+                        activityContext.startActivity(intent)
+                        say("已送出開啟 ${app.label} 的 Android 請求。")
+                        record("開啟 App")
+                    }
                     is NovaCommand.Open -> {
                         val intent = when (command.target) {
                             AppTarget.SETTINGS -> Intent(Settings.ACTION_SETTINGS)
@@ -203,6 +271,10 @@ class NovaController(private val context: Context, private val scope: CoroutineS
             } finally { _state.update { it.copy(busy = false) } }
         }
     }
+    fun cancelFolderRequest() {
+        _state.update { it.copy(folderRequest = null) }
+        say("已取消資料夾授權，沒有搜尋任何檔案。")
+    }
     fun grantFolder(uri: Uri) {
         try {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -211,13 +283,16 @@ class NovaController(private val context: Context, private val scope: CoroutineS
             data.put("folder", uri.toString())
             _state.update { it.copy(folderSelected = true) }
             say(if (persist()) "已允許搜尋選定資料夾的檔名，不會讀取檔案內容。" else "本次已授權，但設定無法儲存。")
-        } catch (_: Exception) { say("無法取得資料夾的持久讀取授權。") }
+            val requested = _state.value.folderRequest
+            _state.update { it.copy(folderRequest = null) }
+            if (requested != null) confirmRequest(requested)
+        } catch (_: Exception) { _state.update { it.copy(folderRequest = null) }; say("無法取得資料夾的持久讀取授權。") }
     }
     fun revokeFolder() {
         validFolder()?.let { runCatching { context.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
         data.remove("folder")
         persist()
-        _state.update { it.copy(folderSelected = false) }
+        _state.update { it.copy(folderSelected = false, folderRequest = null, pending = if (it.pending is NovaCommand.FileSearch) null else it.pending) }
         say("已移除資料夾設定。")
     }
     private suspend fun searchFiles(root: Uri, query: String): String {
@@ -288,7 +363,7 @@ class NovaController(private val context: Context, private val scope: CoroutineS
     fun clearMemory() {
         aliases.keys().asSequence().toList().forEach { aliases.remove(it) }
         stats.keys().asSequence().toList().forEach { stats.remove(it) }
-        _state.update { it.copy(entries = emptyList(), pending = null) }
+        _state.update { it.copy(entries = emptyList(), pending = null, folderRequest = null, appPickerOpen = false, apps = emptyList()) }
         say(if (persist()) "已清除 NOVA 本機代號及習慣統計。" else "清除寫入失敗。")
     }
 }
